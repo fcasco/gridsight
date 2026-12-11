@@ -17,6 +17,7 @@ import type {
   CanvasAspectMode,
   GridSettings,
   ImageAdjustments,
+  ShapeDefaults,
   StudioProject,
   ToolMode,
 } from './types/studio';
@@ -82,6 +83,13 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [shapeDefaults, setShapeDefaults] = useState<ShapeDefaults>({
+    kind: 'rect',
+    sides: 6,
+    fillOpacity: 0.22,
+    color: '#38BDF8',
+    lockAspect: false,
+  });
 
   const [darkTheme, setDarkTheme] = useState<boolean>(() => {
     try {
@@ -192,6 +200,7 @@ export default function App() {
       else if (key === 'l') setActiveTool('sightline');
       else if (key === 's') setActiveTool('straightness');
       else if (key === 'b') setActiveTool('box');
+      else if (key === 'o') setActiveTool('shape');
       else if (key === 'a') setActiveTool('angle');
       else if (key === 'p') setActiveTool('pin');
       else if (key === 'g') {
@@ -390,6 +399,10 @@ export default function App() {
           activeTool={activeTool}
           selectedId={selectedId}
           intersections={intersections}
+          shapeDefaults={shapeDefaults}
+          onUpdateShapeDefaults={(patch) =>
+            setShapeDefaults((prev) => ({ ...prev, ...patch }))
+          }
           onSelectAnnotation={setSelectedId}
           onAddAnnotation={handleAddAnnotation}
           onUpdateAnnotation={handleUpdateAnnotation}

@@ -9,6 +9,7 @@ import {
   formatCoordPair,
   formatLengthInCoordMode,
   getCanvasDimensions,
+  getRegularPolygonLocalVertices,
   normToPx,
   segmentLengthPx,
 } from './geometry';
@@ -418,6 +419,58 @@ export async function exportAnnotatedBlueprint(
         ).toFixed(1)}%`,
         cx,
         y - 18,
+        ann.color
+      );
+    } else if (ann.type === 'shape') {
+      const cPx = normToPx(ann.center, dims);
+      const rxPx = ann.rx * dims.width;
+      const ryPx = ann.ry * dims.height;
+
+      ctx.save();
+      ctx.translate(cPx.x, cPx.y);
+      ctx.rotate((ann.rotationDeg * Math.PI) / 180);
+
+      ctx.beginPath();
+      if (ann.kind === 'rect') {
+        ctx.rect(-rxPx, -ryPx, rxPx * 2, ryPx * 2);
+      } else if (ann.kind === 'circle') {
+        ctx.ellipse(0, 0, rxPx, ryPx, 0, 0, Math.PI * 2);
+      } else {
+        const verts = getRegularPolygonLocalVertices(rxPx, ryPx, ann.sides);
+        verts.forEach((v, idx) => {
+          if (idx === 0) ctx.moveTo(v.x, v.y);
+          else ctx.lineTo(v.x, v.y);
+        });
+        ctx.closePath();
+      }
+
+      ctx.save();
+      ctx.globalAlpha = ann.fillOpacity;
+      ctx.fillStyle = ann.color;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+
+      // Center crosshair
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-12, 0);
+      ctx.lineTo(12, 0);
+      ctx.moveTo(0, -12);
+      ctx.lineTo(0, 12);
+      ctx.stroke();
+      ctx.restore();
+
+      const wPct = ann.rx * 200;
+      const hPct = ann.ry * 200;
+      drawLabelPill(
+        `${ann.name} · ${wPct.toFixed(0)}%×${hPct.toFixed(0)}%${
+          ann.rotationDeg !== 0 ? ` · ${ann.rotationDeg.toFixed(0)}°` : ''
+        }`,
+        cPx.x,
+        cPx.y - ryPx - 20,
         ann.color
       );
     } else if (ann.type === 'angle') {

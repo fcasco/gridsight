@@ -6,6 +6,7 @@ import {
   MousePointer2,
   Ruler,
   Scan,
+  Shapes,
   Spline,
 } from 'lucide-react';
 import React from 'react';
@@ -66,6 +67,13 @@ export const TOOLS: ToolDef[] = [
     shortcut: 'B',
     description: 'Feature W:H & center',
     icon: Scan,
+  },
+  {
+    id: 'shape',
+    label: 'Shapes',
+    shortcut: 'O',
+    description: 'Transparent rect, circle & polygons',
+    icon: Shapes,
   },
   {
     id: 'angle',

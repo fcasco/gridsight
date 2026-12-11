@@ -1,8 +1,13 @@
 import {
   Check,
+  Circle,
+  Hexagon,
+  Lock,
   Maximize2,
   RotateCcw,
   Search,
+  Square,
+  Unlock,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -11,6 +16,8 @@ import type {
   Annotation,
   IntersectionPoint,
   Point2D,
+  ShapeDefaults,
+  ShapeKind,
   StudioProject,
   ToolMode,
 } from '../types/studio';
@@ -19,6 +26,7 @@ import {
   analyzeLineOrientation,
   applyShiftAngleSnap,
   approxFraction,
+  canvasPxToLocal,
   clamp01,
   clipLineToCanvas,
   computeThreePointAngle,
@@ -26,6 +34,7 @@ import {
   formatCoordPair,
   formatLengthInCoordMode,
   getCanvasDimensions,
+  getRegularPolygonLocalVertices,
   normToPx,
   pxToNorm,
   segmentLengthPx,
@@ -37,6 +46,8 @@ interface BlueprintCanvasProps {
   activeTool: ToolMode;
   selectedId: string | null;
   intersections: IntersectionPoint[];
+  shapeDefaults: ShapeDefaults;
+  onUpdateShapeDefaults: (patch: Partial<ShapeDefaults>) => void;
   onSelectAnnotation: (id: string | null) => void;
   onAddAnnotation: (ann: Annotation) => void;
   onUpdateAnnotation: (ann: Annotation) => void;
@@ -46,14 +57,19 @@ interface BlueprintCanvasProps {
 
 interface HandleDragState {
   annId: string;
-  handleKey: string; // 'p1' | 'p2' | 'vertex' | 'point' | 'pt-0' ...
+  handleKey: string; // 'p1' | 'p2' | 'vertex' | 'point' | 'pt-0' | 'move' | 'rx' | 'ry' | 'corner' | 'rotate'
+  moveOffset?: Point2D;
 }
+
+const SHAPE_COLORS = ['#38BDF8', '#F59E0B', '#FB7185', '#34D399', '#A78BFA', '#F8FAFC'];
 
 export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
   project,
   activeTool,
   selectedId,
   intersections,
+  shapeDefaults,
+  onUpdateShapeDefaults,
   onSelectAnnotation,
   onAddAnnotation,
   onUpdateAnnotation,
@@ -428,6 +444,70 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
       return;
     }
 
+    if (activeTool === 'shape') {
+      if (draftPoints.length === 0) {
+        setDraftPoints([pt]);
+      } else {
+        const p1 = draftPoints[0];
+        const aPx = normToPx(p1, dims);
+        const bPx = normToPx(pt, dims);
+        let dxPx = bPx.x - aPx.x;
+        let dyPx = bPx.y - aPx.y;
+
+        let center: Point2D;
+        let rx: number;
+        let ry: number;
+
+        if (Math.hypot(dxPx, dyPx) < 8) {
+          // Single-point drop: place a clean default shape centered at p1
+          const defPx = Math.min(dims.width, dims.height) * 0.1;
+          center = p1;
+          rx = defPx / dims.width;
+          ry = defPx / dims.height;
+        } else {
+          if (shapeDefaults.lockAspect || shiftPressed) {
+            const side = Math.max(Math.abs(dxPx), Math.abs(dyPx));
+            dxPx = (dxPx >= 0 ? 1 : -1) * side;
+            dyPx = (dyPx >= 0 ? 1 : -1) * side;
+          }
+          const cxPx = aPx.x + dxPx / 2;
+          const cyPx = aPx.y + dyPx / 2;
+          center = {
+            x: clamp01(cxPx / dims.width),
+            y: clamp01(cyPx / dims.height),
+          };
+          rx = Math.max(0.01, Math.abs(dxPx) / 2 / dims.width);
+          ry = Math.max(0.01, Math.abs(dyPx) / 2 / dims.height);
+        }
+
+        const kindLabel =
+          shapeDefaults.kind === 'rect'
+            ? 'Rectangle'
+            : shapeDefaults.kind === 'circle'
+              ? 'Circle'
+              : `${shapeDefaults.sides}-gon`;
+        const count = project.annotations.filter((a) => a.type === 'shape').length + 1;
+        const ann: Annotation = {
+          id: `shape-${Date.now()}`,
+          type: 'shape',
+          name: `${kindLabel} ${count}`,
+          kind: shapeDefaults.kind,
+          center,
+          rx,
+          ry,
+          sides: shapeDefaults.sides,
+          rotationDeg: 0,
+          fillOpacity: shapeDefaults.fillOpacity,
+          color: shapeDefaults.color,
+          visible: true,
+        };
+        onAddAnnotation(ann);
+        onSelectAnnotation(ann.id);
+        setDraftPoints([]);
+      }
+      return;
+    }
+
     if (activeTool === 'angle') {
       if (draftPoints.length < 2) {
         setDraftPoints([...draftPoints, pt]);
@@ -477,6 +557,47 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
           } else if (handleDrag.handleKey === 'p2') {
             onUpdateAnnotation({ ...target, p2: snapped });
           }
+        } else if (target.type === 'shape') {
+          const cPx = normToPx(target.center, dims);
+          const rawPx = normToPx(raw, dims);
+          if (handleDrag.handleKey === 'move') {
+            const off = handleDrag.moveOffset ?? { x: 0, y: 0 };
+            const nextCenter = getTargetPoint({
+              x: clamp01(raw.x - off.x),
+              y: clamp01(raw.y - off.y),
+            });
+            onUpdateAnnotation({ ...target, center: nextCenter });
+          } else if (handleDrag.handleKey === 'rotate') {
+            let deg = (Math.atan2(rawPx.y - cPx.y, rawPx.x - cPx.x) * 180) / Math.PI + 90;
+            if (deg > 180) deg -= 360;
+            if (deg <= -180) deg += 360;
+            if (shiftPressed) {
+              deg = Math.round(deg / 15) * 15;
+            }
+            onUpdateAnnotation({ ...target, rotationDeg: Number(deg.toFixed(1)) });
+          } else {
+            const local = canvasPxToLocal(rawPx.x, rawPx.y, cPx.x, cPx.y, target.rotationDeg);
+            if (handleDrag.handleKey === 'rx') {
+              const nextRx = Math.max(0.01, Math.abs(local.x) / dims.width);
+              onUpdateAnnotation({ ...target, rx: nextRx });
+            } else if (handleDrag.handleKey === 'ry') {
+              const nextRy = Math.max(0.01, Math.abs(local.y) / dims.height);
+              onUpdateAnnotation({ ...target, ry: nextRy });
+            } else if (handleDrag.handleKey === 'corner') {
+              let lx = Math.max(8, Math.abs(local.x));
+              let ly = Math.max(8, Math.abs(local.y));
+              if (shiftPressed) {
+                const s = Math.max(lx, ly);
+                lx = s;
+                ly = s;
+              }
+              onUpdateAnnotation({
+                ...target,
+                rx: lx / dims.width,
+                ry: ly / dims.height,
+              });
+            }
+          }
         } else if (target.type === 'angle') {
           if (handleDrag.handleKey === 'p1') onUpdateAnnotation({ ...target, p1: snapped });
           if (handleDrag.handleKey === 'vertex') onUpdateAnnotation({ ...target, vertex: snapped });
@@ -517,10 +638,22 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
     }
   };
 
-  const startHandleDrag = (e: React.PointerEvent, annId: string, handleKey: string) => {
+  const startHandleDrag = (
+    e: React.PointerEvent,
+    annId: string,
+    handleKey: string,
+    moveCenter?: Point2D
+  ) => {
     e.stopPropagation();
     onSelectAnnotation(annId);
-    setHandleDrag({ annId, handleKey });
+    let moveOffset: Point2D | undefined;
+    if (handleKey === 'move' && moveCenter) {
+      const raw = clientToNorm(e.clientX, e.clientY);
+      if (raw) {
+        moveOffset = { x: raw.x - moveCenter.x, y: raw.y - moveCenter.y };
+      }
+    }
+    setHandleDrag({ annId, handleKey, moveOffset });
   };
 
   // Base unit ruler for proportional multipliers
@@ -626,6 +759,10 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
         return draftPoints.length === 0
           ? 'Click first corner to measure a sub-feature proportion box'
           : 'Click opposite corner to complete proportion box';
+      case 'shape':
+        return draftPoints.length === 0
+          ? 'Click first corner (or double-click to drop) to place a transparent shape'
+          : 'Click opposite corner to size shape (hold Shift for 1:1)';
       case 'angle':
         if (draftPoints.length === 0) return 'Click first ray endpoint';
         if (draftPoints.length === 1) return 'Click corner vertex';
@@ -635,7 +772,7 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
       case 'pan':
         return 'Drag to pan canvas · Scroll to zoom';
       default:
-        return 'Click an item or drag any vertex node to fine-tune · Hold Space to pan';
+        return 'Click an item or drag any node/shape to move, resize & rotate · Hold Space to pan';
     }
   }, [activeTool, draftPoints.length]);
 
@@ -1240,6 +1377,186 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
                 );
               }
 
+              if (ann.type === 'shape') {
+                const cPx = normToPx(ann.center, dims);
+                const rxPx = ann.rx * dims.width;
+                const ryPx = ann.ry * dims.height;
+                const polyPts =
+                  ann.kind === 'polygon'
+                    ? getRegularPolygonLocalVertices(rxPx, ryPx, ann.sides)
+                        .map((p) => `${p.x},${p.y}`)
+                        .join(' ')
+                    : '';
+                const rotHandleY = -ryPx - 24 * invScale;
+                const wPct = ann.rx * 200;
+                const hPct = ann.ry * 200;
+
+                return (
+                  <g
+                    key={ann.id}
+                    transform={`translate(${cPx.x}, ${cPx.y}) rotate(${ann.rotationDeg})`}
+                    onPointerDown={(e) => {
+                      if (activeTool === 'select') {
+                        startHandleDrag(e, ann.id, 'move', ann.center);
+                      }
+                    }}
+                  >
+                    {ann.kind === 'rect' && (
+                      <rect
+                        x={-rxPx}
+                        y={-ryPx}
+                        width={rxPx * 2}
+                        height={ryPx * 2}
+                        fill={ann.color}
+                        fillOpacity={ann.fillOpacity}
+                        stroke={ann.color}
+                        strokeWidth={(isSelected ? 2.5 : 1.75) * invScale}
+                        className={activeTool === 'select' ? 'cursor-move' : 'cursor-pointer'}
+                      />
+                    )}
+                    {ann.kind === 'circle' && (
+                      <ellipse
+                        cx={0}
+                        cy={0}
+                        rx={rxPx}
+                        ry={ryPx}
+                        fill={ann.color}
+                        fillOpacity={ann.fillOpacity}
+                        stroke={ann.color}
+                        strokeWidth={(isSelected ? 2.5 : 1.75) * invScale}
+                        className={activeTool === 'select' ? 'cursor-move' : 'cursor-pointer'}
+                      />
+                    )}
+                    {ann.kind === 'polygon' && (
+                      <polygon
+                        points={polyPts}
+                        fill={ann.color}
+                        fillOpacity={ann.fillOpacity}
+                        stroke={ann.color}
+                        strokeWidth={(isSelected ? 2.5 : 1.75) * invScale}
+                        strokeLinejoin="round"
+                        className={activeTool === 'select' ? 'cursor-move' : 'cursor-pointer'}
+                      />
+                    )}
+
+                    {/* Center Crosshair */}
+                    <line
+                      x1={-7 * invScale}
+                      y1={0}
+                      x2={7 * invScale}
+                      y2={0}
+                      stroke={ann.color}
+                      strokeWidth={1.4 * invScale}
+                      pointerEvents="none"
+                    />
+                    <line
+                      x1={0}
+                      y1={-7 * invScale}
+                      x2={0}
+                      y2={7 * invScale}
+                      stroke={ann.color}
+                      strokeWidth={1.4 * invScale}
+                      pointerEvents="none"
+                    />
+
+                    {/* Selection & Transform Handles */}
+                    {isSelected && (
+                      <g>
+                        <rect
+                          x={-rxPx}
+                          y={-ryPx}
+                          width={rxPx * 2}
+                          height={ryPx * 2}
+                          fill="none"
+                          stroke={ann.color}
+                          strokeOpacity={0.55}
+                          strokeWidth={1 * invScale}
+                          strokeDasharray={`${4 * invScale} ${3 * invScale}`}
+                          pointerEvents="none"
+                        />
+                        {/* Rotation stem & handle */}
+                        <line
+                          x1={0}
+                          y1={-ryPx}
+                          x2={0}
+                          y2={rotHandleY}
+                          stroke={ann.color}
+                          strokeWidth={1.4 * invScale}
+                        />
+                        <circle
+                          cx={0}
+                          cy={rotHandleY}
+                          r={nodeR * 1.05}
+                          fill={ann.color}
+                          stroke={darkTheme ? '#0B1120' : '#FFFFFF'}
+                          strokeWidth={1.8 * invScale}
+                          className="cursor-grab"
+                          onPointerDown={(e) => startHandleDrag(e, ann.id, 'rotate')}
+                        />
+                        {/* Center move handle */}
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={nodeR * 0.9}
+                          fill={darkTheme ? '#0B1120' : '#FFFFFF'}
+                          stroke={ann.color}
+                          strokeWidth={1.8 * invScale}
+                          className="cursor-move"
+                          onPointerDown={(e) => startHandleDrag(e, ann.id, 'move', ann.center)}
+                        />
+                        {/* Right width handle */}
+                        <circle
+                          cx={rxPx}
+                          cy={0}
+                          r={nodeR * 0.85}
+                          fill={darkTheme ? '#0B1120' : '#FFFFFF'}
+                          stroke={ann.color}
+                          strokeWidth={1.8 * invScale}
+                          className="cursor-ew-resize"
+                          onPointerDown={(e) => startHandleDrag(e, ann.id, 'rx')}
+                        />
+                        {/* Bottom height handle */}
+                        <circle
+                          cx={0}
+                          cy={ryPx}
+                          r={nodeR * 0.85}
+                          fill={darkTheme ? '#0B1120' : '#FFFFFF'}
+                          stroke={ann.color}
+                          strokeWidth={1.8 * invScale}
+                          className="cursor-ns-resize"
+                          onPointerDown={(e) => startHandleDrag(e, ann.id, 'ry')}
+                        />
+                        {/* Corner proportional handle */}
+                        <rect
+                          x={rxPx - nodeR * 0.85}
+                          y={ryPx - nodeR * 0.85}
+                          width={nodeR * 1.7}
+                          height={nodeR * 1.7}
+                          rx={2 * invScale}
+                          fill={darkTheme ? '#0B1120' : '#FFFFFF'}
+                          stroke={ann.color}
+                          strokeWidth={1.8 * invScale}
+                          className="cursor-nwse-resize"
+                          onPointerDown={(e) => startHandleDrag(e, ann.id, 'corner')}
+                        />
+                      </g>
+                    )}
+
+                    {/* Label rendered above shape (counter-rotated for readability when selected or always upright) */}
+                    <g transform={`translate(0, ${-ryPx - (isSelected ? 40 : 16) * invScale}) rotate(${-ann.rotationDeg})`}>
+                      {renderSvgLabel(
+                        0,
+                        0,
+                        `${ann.name} · ${wPct.toFixed(0)}%×${hPct.toFixed(0)}%${
+                          ann.rotationDeg !== 0 ? ` · ${ann.rotationDeg.toFixed(0)}°` : ''
+                        }`,
+                        ann.color
+                      )}
+                    </g>
+                  </g>
+                );
+              }
+
               if (ann.type === 'angle') {
                 const a = normToPx(ann.p1, dims);
                 const v = normToPx(ann.vertex, dims);
@@ -1456,6 +1773,74 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
                   );
                 })()}
 
+                {activeTool === 'shape' && (() => {
+                  const aPx = normToPx(draftPoints[0], dims);
+                  const bPx = normToPx(cursorNorm, dims);
+                  let dxPx = bPx.x - aPx.x;
+                  let dyPx = bPx.y - aPx.y;
+                  if (shapeDefaults.lockAspect || shiftPressed) {
+                    const side = Math.max(Math.abs(dxPx), Math.abs(dyPx));
+                    dxPx = (dxPx >= 0 ? 1 : -1) * side;
+                    dyPx = (dyPx >= 0 ? 1 : -1) * side;
+                  }
+                  const cxPx = aPx.x + dxPx / 2;
+                  const cyPx = aPx.y + dyPx / 2;
+                  const rxPx = Math.max(2, Math.abs(dxPx) / 2);
+                  const ryPx = Math.max(2, Math.abs(dyPx) / 2);
+                  const polyPts =
+                    shapeDefaults.kind === 'polygon'
+                      ? getRegularPolygonLocalVertices(rxPx, ryPx, shapeDefaults.sides)
+                          .map((p) => `${cxPx + p.x},${cyPx + p.y}`)
+                          .join(' ')
+                      : '';
+                  return (
+                    <>
+                      {shapeDefaults.kind === 'rect' && (
+                        <rect
+                          x={cxPx - rxPx}
+                          y={cyPx - ryPx}
+                          width={rxPx * 2}
+                          height={ryPx * 2}
+                          fill={shapeDefaults.color}
+                          fillOpacity={shapeDefaults.fillOpacity}
+                          stroke={shapeDefaults.color}
+                          strokeWidth={1.8 * invScale}
+                          strokeDasharray={`${5 * invScale} ${4 * invScale}`}
+                        />
+                      )}
+                      {shapeDefaults.kind === 'circle' && (
+                        <ellipse
+                          cx={cxPx}
+                          cy={cyPx}
+                          rx={rxPx}
+                          ry={ryPx}
+                          fill={shapeDefaults.color}
+                          fillOpacity={shapeDefaults.fillOpacity}
+                          stroke={shapeDefaults.color}
+                          strokeWidth={1.8 * invScale}
+                          strokeDasharray={`${5 * invScale} ${4 * invScale}`}
+                        />
+                      )}
+                      {shapeDefaults.kind === 'polygon' && (
+                        <polygon
+                          points={polyPts}
+                          fill={shapeDefaults.color}
+                          fillOpacity={shapeDefaults.fillOpacity}
+                          stroke={shapeDefaults.color}
+                          strokeWidth={1.8 * invScale}
+                          strokeDasharray={`${5 * invScale} ${4 * invScale}`}
+                        />
+                      )}
+                      {renderSvgLabel(
+                        cxPx,
+                        cyPx - ryPx - 14 * invScale,
+                        `${((rxPx * 2 / dims.width) * 100).toFixed(0)}% × ${((ryPx * 2 / dims.height) * 100).toFixed(0)}%`,
+                        shapeDefaults.color
+                      )}
+                    </>
+                  );
+                })()}
+
                 {activeTool === 'angle' && (() => {
                   const ptsPx = [...draftPoints, cursorNorm].map((p) => normToPx(p, dims));
                   const poly = ptsPx.map((p) => `${p.x},${p.y}`).join(' ');
@@ -1505,8 +1890,8 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
         </div>
       </div>
 
-      {/* Top Instruction Pill-free Bar inside Viewport */}
-      <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 max-w-[92%]">
+      {/* Top Instruction Bar & Floating Shape Selector */}
+      <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[94%]">
         <div className="pointer-events-auto flex items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200 shadow-sm">
           <span className="truncate">{activeHint}</span>
           {activeTool === 'straightness' && draftPoints.length >= 3 && (
@@ -1520,6 +1905,137 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
             </button>
           )}
         </div>
+
+        {activeTool === 'shape' && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-2.5 py-1.5 text-xs shadow-md"
+          >
+            {/* Shape Kind Selector */}
+            <div className="flex items-center gap-1 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800/80">
+              {(
+                [
+                  { id: 'rect' as ShapeKind, label: 'Rect', icon: Square },
+                  { id: 'circle' as ShapeKind, label: 'Circle', icon: Circle },
+                  { id: 'polygon' as ShapeKind, label: 'Polygon', icon: Hexagon },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = shapeDefaults.kind === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateShapeDefaults({
+                        kind: item.id,
+                        lockAspect: item.id !== 'rect',
+                      })
+                    }
+                    className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-sky-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3 h-3" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Polygon Sides */}
+            {shapeDefaults.kind === 'polygon' && (
+              <div className="flex items-center gap-1 border-l border-slate-200 dark:border-slate-700 pl-2">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">Sides</span>
+                {[3, 4, 5, 6, 8].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => onUpdateShapeDefaults({ sides: n })}
+                    className={`w-6 h-6 rounded text-[11px] font-mono-tabular cursor-pointer transition-colors ${
+                      shapeDefaults.sides === n
+                        ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300 border border-sky-500'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={3}
+                  max={12}
+                  value={shapeDefaults.sides}
+                  onChange={(e) =>
+                    onUpdateShapeDefaults({
+                      sides: Math.max(3, Math.min(12, Number(e.target.value) || 3)),
+                    })
+                  }
+                  aria-label="Custom polygon sides"
+                  className="w-10 h-6 rounded border border-slate-200 dark:border-slate-700 bg-transparent px-1 text-center text-[11px] font-mono-tabular"
+                />
+              </div>
+            )}
+
+            {/* 1:1 Lock */}
+            <button
+              type="button"
+              onClick={() => onUpdateShapeDefaults({ lockAspect: !shapeDefaults.lockAspect })}
+              title="Lock 1:1 equal width & height"
+              className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer whitespace-nowrap ${
+                shapeDefaults.lockAspect
+                  ? 'border-sky-500/60 bg-sky-500/10 text-sky-600 dark:text-sky-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-500'
+              }`}
+            >
+              {shapeDefaults.lockAspect ? (
+                <Lock className="w-3 h-3" />
+              ) : (
+                <Unlock className="w-3 h-3" />
+              )}
+              1:1
+            </button>
+
+            {/* Fill Opacity */}
+            <div className="flex items-center gap-1.5 border-l border-slate-200 dark:border-slate-700 pl-2">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">Fill</span>
+              <input
+                type="range"
+                min={0}
+                max={0.75}
+                step={0.05}
+                value={shapeDefaults.fillOpacity}
+                onChange={(e) =>
+                  onUpdateShapeDefaults({ fillOpacity: Number(e.target.value) })
+                }
+                className="w-16 accent-sky-500 cursor-pointer"
+              />
+              <span className="text-[11px] font-mono-tabular w-7">
+                {Math.round(shapeDefaults.fillOpacity * 100)}%
+              </span>
+            </div>
+
+            {/* Color Swatches */}
+            <div className="flex items-center gap-1 border-l border-slate-200 dark:border-slate-700 pl-2">
+              {SHAPE_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={`Shape color ${c}`}
+                  onClick={() => onUpdateShapeDefaults({ color: c })}
+                  className={`w-4 h-4 rounded-full border cursor-pointer ${
+                    shapeDefaults.color === c
+                      ? 'border-white scale-115 ring-1 ring-sky-400'
+                      : 'border-slate-400/50'
+                  }`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Bottom-Left Live Coordinate HUD & Precision Loupe */}

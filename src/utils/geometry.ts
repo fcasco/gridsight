@@ -486,3 +486,59 @@ export function applyShiftAngleSnap(anchor: Point2D, cursor: Point2D, dims: Canv
     y: clamp01(sy / dims.height),
   };
 }
+
+/**
+ * Generates vertices in unrotated local space centered at (0, 0) with half-extents (rxPx, ryPx)
+ * for a regular polygon of `sides` sides (top vertex pointing upward at -90 deg).
+ */
+export function getRegularPolygonLocalVertices(
+  rxPx: number,
+  ryPx: number,
+  sides: number
+): Array<{ x: number; y: number }> {
+  const n = Math.max(3, Math.min(12, Math.round(sides)));
+  const pts: Array<{ x: number; y: number }> = [];
+  const startAngle = -Math.PI / 2;
+  for (let i = 0; i < n; i++) {
+    const theta = startAngle + (i * 2 * Math.PI) / n;
+    pts.push({
+      x: Math.cos(theta) * rxPx,
+      y: Math.sin(theta) * ryPx,
+    });
+  }
+  return pts;
+}
+
+export function localToCanvasPx(
+  cx: number,
+  cy: number,
+  lx: number,
+  ly: number,
+  rotationDeg: number
+): { x: number; y: number } {
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: cx + lx * cos - ly * sin,
+    y: cy + lx * sin + ly * cos,
+  };
+}
+
+export function canvasPxToLocal(
+  px: number,
+  py: number,
+  cx: number,
+  cy: number,
+  rotationDeg: number
+): { x: number; y: number } {
+  const dx = px - cx;
+  const dy = py - cy;
+  const rad = (-rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: dx * cos - dy * sin,
+    y: dx * sin + dy * cos,
+  };
+}

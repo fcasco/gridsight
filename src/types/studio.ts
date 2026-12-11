@@ -12,8 +12,19 @@ export type ToolMode =
   | 'sightline'
   | 'straightness'
   | 'box'
+  | 'shape'
   | 'angle'
   | 'pin';
+
+export type ShapeKind = 'rect' | 'circle' | 'polygon';
+
+export interface ShapeDefaults {
+  kind: ShapeKind;
+  sides: number;
+  fillOpacity: number;
+  color: string;
+  lockAspect: boolean;
+}
 
 export type CoordMode = 'centered500' | 'percent' | 'cells' | 'pixels';
 
@@ -94,11 +105,23 @@ export interface PinAnnotation extends BaseAnnotation {
   point: Point2D;
 }
 
+export interface ShapeAnnotation extends BaseAnnotation {
+  type: 'shape';
+  kind: ShapeKind;
+  center: Point2D;
+  rx: number; // half-width in normalized [0, 1] canvas coords
+  ry: number; // half-height in normalized [0, 1] canvas coords
+  sides: number; // 3..12 for regular polygon
+  rotationDeg: number;
+  fillOpacity: number; // 0..0.85
+}
+
 export type Annotation =
   | RulerAnnotation
   | SightlineAnnotation
   | StraightnessAnnotation
   | BoxAnnotation
+  | ShapeAnnotation
   | AngleAnnotation
   | PinAnnotation;
 

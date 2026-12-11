@@ -22,6 +22,7 @@ import type {
   GridSettings,
   ImageAdjustments,
   IntersectionPoint,
+  ShapeKind,
   StudioProject,
 } from '../types/studio';
 import {
@@ -706,8 +707,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                   Select <strong>Measure</strong>, <strong>Sightline</strong>,{' '}
-                  <strong>Straight</strong>, or <strong>Box Ratio</strong> from the toolbar and
-                  click directly on your logo.
+                  <strong>Straight</strong>, <strong>Box Ratio</strong>, or{' '}
+                  <strong>Shapes</strong> from the toolbar and click directly on your logo.
                 </p>
               </div>
             ) : (
@@ -896,6 +897,170 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               </div>
                               <div>Center: {center.summary}</div>
                             </>
+                          );
+                        })()}
+
+                        {ann.type === 'shape' && (() => {
+                          const wPct = ann.rx * 200;
+                          const hPct = ann.ry * 200;
+                          const wPx = ann.rx * 2 * dims.width;
+                          const hPx = ann.ry * 2 * dims.height;
+                          const ratio = hPx > 0 ? wPx / hPx : 0;
+                          const center = formatCoordPair(
+                            ann.center,
+                            project.grid.coordMode,
+                            project.grid,
+                            dims
+                          );
+                          return (
+                            <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex justify-between">
+                                <span>W×H: {wPct.toFixed(1)}% × {hPct.toFixed(1)}%</span>
+                                <span>W:H {ratio.toFixed(2)}:1</span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>Center: {center.summary}</span>
+                                <span>Rot: {ann.rotationDeg.toFixed(1)}°</span>
+                              </div>
+
+                              {/* Inline Shape Controls */}
+                              <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-800 space-y-2 font-sans">
+                                <div className="grid grid-cols-3 gap-1">
+                                  {(['rect', 'circle', 'polygon'] as ShapeKind[]).map((k) => (
+                                    <button
+                                      key={k}
+                                      type="button"
+                                      onClick={() => onUpdateAnnotation({ ...ann, kind: k })}
+                                      className={`py-1 rounded border text-[11px] font-medium capitalize cursor-pointer ${
+                                        ann.kind === k
+                                          ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                                          : 'border-slate-200 dark:border-slate-800 text-slate-500'
+                                      }`}
+                                    >
+                                      {k === 'rect' ? 'Rect' : k === 'circle' ? 'Circle' : 'Polygon'}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                {ann.kind === 'polygon' && (
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] text-slate-500">Sides</span>
+                                    <div className="flex items-center gap-1">
+                                      {[3, 4, 5, 6, 8].map((n) => (
+                                        <button
+                                          key={n}
+                                          type="button"
+                                          onClick={() => onUpdateAnnotation({ ...ann, sides: n })}
+                                          className={`w-6 h-5 rounded text-[11px] font-mono-tabular cursor-pointer ${
+                                            ann.sides === n
+                                              ? 'bg-sky-500/20 text-sky-400 border border-sky-500'
+                                              : 'text-slate-400 hover:bg-slate-800'
+                                          }`}
+                                        >
+                                          {n}
+                                        </button>
+                                      ))}
+                                      <input
+                                        type="number"
+                                        min={3}
+                                        max={12}
+                                        value={ann.sides}
+                                        onChange={(e) =>
+                                          onUpdateAnnotation({
+                                            ...ann,
+                                            sides: Math.max(3, Math.min(12, Number(e.target.value) || 3)),
+                                          })
+                                        }
+                                        className="w-10 h-5 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-center text-[11px] font-mono-tabular"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[11px] text-slate-500 w-12">Opacity</span>
+                                  <input
+                                    type="range"
+                                    min={0}
+                                    max={0.8}
+                                    step={0.05}
+                                    value={ann.fillOpacity}
+                                    onChange={(e) =>
+                                      onUpdateAnnotation({
+                                        ...ann,
+                                        fillOpacity: Number(e.target.value),
+                                      })
+                                    }
+                                    className="flex-1 accent-sky-500 cursor-pointer"
+                                  />
+                                  <span className="font-mono-tabular text-[11px] w-8 text-right">
+                                    {Math.round(ann.fillOpacity * 100)}%
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[11px] text-slate-500 w-12">Rotate</span>
+                                  <input
+                                    type="range"
+                                    min={-180}
+                                    max={180}
+                                    step={1}
+                                    value={ann.rotationDeg}
+                                    onChange={(e) =>
+                                      onUpdateAnnotation({
+                                        ...ann,
+                                        rotationDeg: Number(e.target.value),
+                                      })
+                                    }
+                                    className="flex-1 accent-sky-500 cursor-pointer"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onUpdateAnnotation({ ...ann, rotationDeg: 0 })
+                                    }
+                                    className="text-[10px] text-sky-500 hover:underline w-8 text-right cursor-pointer"
+                                  >
+                                    0°
+                                  </button>
+                                </div>
+
+                                <div className="flex items-center justify-between pt-0.5">
+                                  <div className="flex items-center gap-1.5">
+                                    {['#38BDF8', '#F59E0B', '#FB7185', '#34D399', '#A78BFA', '#F8FAFC'].map(
+                                      (c) => (
+                                        <button
+                                          key={c}
+                                          type="button"
+                                          aria-label={`Color ${c}`}
+                                          onClick={() => onUpdateAnnotation({ ...ann, color: c })}
+                                          className={`w-4 h-4 rounded-full border cursor-pointer ${
+                                            ann.color === c
+                                              ? 'border-white ring-1 ring-sky-400 scale-110'
+                                              : 'border-slate-500/40'
+                                          }`}
+                                          style={{ backgroundColor: c }}
+                                        />
+                                      )
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const avg = (ann.rx * dims.width + ann.ry * dims.height) / 2;
+                                      onUpdateAnnotation({
+                                        ...ann,
+                                        rx: avg / dims.width,
+                                        ry: avg / dims.height,
+                                      });
+                                    }}
+                                    className="text-[11px] text-sky-500 hover:underline cursor-pointer"
+                                  >
+                                    Make 1:1
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
                           );
                         })()}
 
