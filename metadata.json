@@ -1,0 +1,6 @@
+{
+  "name": "GridSight",
+  "description": "Precision reference grid, line-extension sightlines, and proportion measuring studio for drawing logos and artwork with a console controller.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
