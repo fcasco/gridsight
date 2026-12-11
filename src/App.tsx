@@ -1,5 +1,6 @@
 import {
   Download,
+  Link,
   Moon,
   SlidersHorizontal,
   Sun,
@@ -23,6 +24,7 @@ import type {
 } from './types/studio';
 import { exportAnnotatedBlueprint } from './utils/exportBlueprint';
 import { computeSightlineIntersections, getCanvasDimensions } from './utils/geometry';
+import { loadImageFromUrl } from './utils/loadImageFromUrl';
 import { SAMPLE_LOGOS, type SampleLogo } from './utils/samples';
 import { loadActiveProject, saveActiveProject } from './utils/storage';
 
@@ -83,6 +85,11 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [urlModalOpen, setUrlModalOpen] = useState(false);
+  const [modalUrl, setModalUrl] = useState('');
+  const [modalLoading, setModalLoading] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [shapeDefaults, setShapeDefaults] = useState<ShapeDefaults>({
     kind: 'rect',
     sides: 6,
@@ -163,6 +170,45 @@ export default function App() {
     };
     reader.readAsDataURL(file);
   }, []);
+
+  const handleLoadUrl = useCallback(async (rawUrl: string) => {
+    const loaded = await loadImageFromUrl(rawUrl);
+    setProject((prev) => ({
+      ...prev,
+      imageName: loaded.name,
+      imageDataUrl: loaded.dataUrl,
+      imageWidth: loaded.width,
+      imageHeight: loaded.height,
+      aspectMode: 'image',
+      adjustments: { ...DEFAULT_ADJUSTMENTS },
+      annotations: [],
+      baseUnitId: null,
+    }));
+    setSelectedId(null);
+    if (loaded.isExternalFallback) {
+      setNotice(
+        'Image loaded directly from URL. Note: this host blocks CORS, so Edge Trace & PNG export are limited unless you paste the image (Ctrl+V).'
+      );
+    } else {
+      setNotice(null);
+    }
+  }, []);
+
+  const handleModalUrlSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modalUrl.trim() || modalLoading) return;
+    setModalError(null);
+    setModalLoading(true);
+    try {
+      await handleLoadUrl(modalUrl);
+      setModalUrl('');
+      setUrlModalOpen(false);
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Could not load image from URL.');
+    } finally {
+      setModalLoading(false);
+    }
+  };
 
   // Support Ctrl+V / Cmd+V image paste
   useEffect(() => {
@@ -302,6 +348,8 @@ export default function App() {
     setExporting(true);
     try {
       await exportAnnotatedBlueprint(project, darkTheme);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Failed to export PNG blueprint.');
     } finally {
       setExporting(false);
     }
@@ -371,6 +419,19 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => {
+              setModalError(null);
+              setUrlModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Link className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Image URL</span>
+            <span className="sm:hidden">URL</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => fileInputRef.current?.click()}
             className="flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -424,6 +485,7 @@ export default function App() {
             onChangeAspectMode={handleChangeAspectMode}
             onSelectSample={handleSelectSample}
             onTriggerUpload={() => fileInputRef.current?.click()}
+            onLoadUrl={handleLoadUrl}
             onSelectAnnotation={setSelectedId}
             onUpdateAnnotation={handleUpdateAnnotation}
             onDeleteAnnotation={handleDeleteAnnotation}
@@ -472,6 +534,7 @@ export default function App() {
                 onChangeAspectMode={handleChangeAspectMode}
                 onSelectSample={handleSelectSample}
                 onTriggerUpload={() => fileInputRef.current?.click()}
+                onLoadUrl={handleLoadUrl}
                 onSelectAnnotation={setSelectedId}
                 onUpdateAnnotation={handleUpdateAnnotation}
                 onDeleteAnnotation={handleDeleteAnnotation}
@@ -480,6 +543,95 @@ export default function App() {
               />
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Load Image from URL Modal */}
+      {urlModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => !modalLoading && setUrlModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Load Reference Image from URL
+              </h2>
+              <button
+                type="button"
+                onClick={() => !modalLoading && setUrlModalOpen(false)}
+                aria-label="Close modal"
+                className="p-1 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+              Paste a direct link to a PNG, JPG, WebP, or SVG logo.
+            </p>
+            <form onSubmit={handleModalUrlSubmit} className="mt-4 space-y-3">
+              <div className="relative">
+                <Link className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={modalUrl}
+                  onChange={(e) => {
+                    setModalUrl(e.target.value);
+                    if (modalError) setModalError(null);
+                  }}
+                  placeholder="https://example.com/crown-logo.png"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+              {modalError && (
+                <p className="text-xs text-rose-500 leading-relaxed">{modalError}</p>
+              )}
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] text-slate-400">
+                  Tip: You can also paste any image with Ctrl+V
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setUrlModalOpen(false)}
+                    disabled={modalLoading}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={modalLoading || !modalUrl.trim()}
+                    className="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {modalLoading ? 'Loading...' : 'Load Image'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Non-blocking Notice Banner */}
+      {notice && (
+        <div
+          role="status"
+          className="fixed bottom-16 md:bottom-4 right-4 z-50 flex items-start gap-3 max-w-sm rounded-lg border border-amber-500/40 bg-slate-900/95 px-3.5 py-2.5 text-xs text-amber-200 shadow-xl backdrop-blur-md"
+        >
+          <span className="leading-relaxed">{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notice"
+            className="text-amber-300 hover:text-white shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

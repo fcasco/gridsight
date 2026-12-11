@@ -6,6 +6,7 @@ import {
   FlipVertical,
   Grid3X3,
   Image as ImageIcon,
+  Link,
   Link2,
   Link2Off,
   RotateCcw,
@@ -51,6 +52,7 @@ interface InspectorPanelProps {
   onChangeAspectMode: (mode: CanvasAspectMode) => void;
   onSelectSample: (sample: SampleLogo, loadStarterGuides: boolean) => void;
   onTriggerUpload: () => void;
+  onLoadUrl: (url: string) => Promise<void>;
   onSelectAnnotation: (id: string | null) => void;
   onUpdateAnnotation: (ann: Annotation) => void;
   onDeleteAnnotation: (id: string) => void;
@@ -81,6 +83,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onChangeAspectMode,
   onSelectSample,
   onTriggerUpload,
+  onLoadUrl,
   onSelectAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
@@ -88,6 +91,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onSetBaseUnit,
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
+  const [urlInput, setUrlInput] = useState('');
+  const [urlLoading, setUrlLoading] = useState(false);
+  const [urlError, setUrlError] = useState<string | null>(null);
+
+  const handleUrlSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!urlInput.trim() || urlLoading) return;
+    setUrlError(null);
+    setUrlLoading(true);
+    try {
+      await onLoadUrl(urlInput);
+      setUrlInput('');
+    } catch (err) {
+      setUrlError(err instanceof Error ? err.message : 'Failed to load image from URL.');
+    } finally {
+      setUrlLoading(false);
+    }
+  };
 
   const dims = useMemo(
     () => getCanvasDimensions(project.imageWidth, project.imageHeight, project.aspectMode),
@@ -425,6 +446,42 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <Upload className="w-4 h-4" />
                 Upload Reference Picture
               </button>
+
+              {/* Load directly from URL */}
+              <form onSubmit={handleUrlSubmit} className="space-y-1.5 pt-1">
+                <label
+                  htmlFor="inspector-image-url"
+                  className="block text-[11px] font-medium text-slate-600 dark:text-slate-400"
+                >
+                  Or load from an image URL
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex-1 min-w-0">
+                    <Link className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                    <input
+                      id="inspector-image-url"
+                      type="text"
+                      value={urlInput}
+                      onChange={(e) => {
+                        setUrlInput(e.target.value);
+                        if (urlError) setUrlError(null);
+                      }}
+                      placeholder="https://example.com/logo.png"
+                      className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-8 pr-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={urlLoading || !urlInput.trim()}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {urlLoading ? 'Loading...' : 'Load'}
+                  </button>
+                </div>
+                {urlError && (
+                  <p className="text-[11px] text-rose-500 leading-snug">{urlError}</p>
+                )}
+              </form>
 
               <div className="pt-2">
                 <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-200 mb-2">

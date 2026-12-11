@@ -135,13 +135,28 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
       setLoadedImageEl(null);
       return;
     }
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      setLoadedImageEl(img);
-      imgRef.current = img;
+    let cancelled = false;
+    const load = (withCors: boolean) => {
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      if (withCors) img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        if (cancelled) return;
+        setLoadedImageEl(img);
+        imgRef.current = img;
+      };
+      img.onerror = () => {
+        if (cancelled) return;
+        if (withCors) {
+          load(false);
+        }
+      };
+      img.src = project.imageDataUrl;
     };
-    img.src = project.imageDataUrl;
+    load(!project.imageDataUrl.startsWith('data:'));
+    return () => {
+      cancelled = true;
+    };
   }, [project.imageDataUrl]);
 
   // Render edge detection canvas when enabled
@@ -277,7 +292,11 @@ export const BlueprintCanvas: React.FC<BlueprintCanvasProps> = ({
         project.adjustments.scale * (project.adjustments.flipY ? -1 : 1)
       );
       ctx.globalAlpha = project.adjustments.opacity;
-      ctx.drawImage(src, -drawW / 2, -drawH / 2, drawW, drawH);
+      try {
+        ctx.drawImage(src, -drawW / 2, -drawH / 2, drawW, drawH);
+      } catch {
+        // Ignore tainted image draw errors
+      }
       ctx.restore();
     }
 

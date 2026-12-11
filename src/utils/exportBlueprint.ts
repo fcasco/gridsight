@@ -16,11 +16,21 @@ import {
 
 function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = (e) => reject(e);
-    img.src = src;
+    const attempt = (withCors: boolean) => {
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      if (withCors) img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => {
+        if (withCors) {
+          attempt(false);
+        } else {
+          reject(new Error('Could not load image for export'));
+        }
+      };
+      img.src = src;
+    };
+    attempt(!src.startsWith('data:'));
   });
 }
 
@@ -41,7 +51,12 @@ export function buildEdgeDetectCanvas(img: HTMLImageElement): HTMLCanvasElement 
   if (!sctx) return srcCanvas;
 
   sctx.drawImage(img, 0, 0, w, h);
-  const srcData = sctx.getImageData(0, 0, w, h);
+  let srcData: ImageData;
+  try {
+    srcData = sctx.getImageData(0, 0, w, h);
+  } catch {
+    return srcCanvas;
+  }
   const d = srcData.data;
 
   const gray = new Float32Array(w * h);
@@ -518,7 +533,14 @@ export async function exportAnnotatedBlueprint(
   }
 
   // Trigger download
-  const url = canvas.toDataURL('image/png');
+  let url: string;
+  try {
+    url = canvas.toDataURL('image/png');
+  } catch {
+    throw new Error(
+      'This remote image host blocks PNG export (CORS). Copy and paste the image with Ctrl+V or upload the file to export.'
+    );
+  }
   const link = document.createElement('a');
   const safeName = (project.imageName || 'blueprint').replace(/[^a-z0-9-_]+/gi, '-').toLowerCase();
   link.download = `gridsight-${safeName}.png`;
